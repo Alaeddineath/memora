@@ -1,0 +1,11 @@
+{
+  "name": "memora",
+  "version": "1.0.0",
+  "description": "Spaced-repetition flashcards that live in your browser. No account, no server, works offline.",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/",
+    "start": "python3 -m http.server 8000"
+  }
+}
