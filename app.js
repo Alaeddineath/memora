@@ -4,6 +4,8 @@
 
   const S = window.MemoraSRS;
   const I = window.MemoraI18n;
+  const St = window.MemoraStats;
+  const IO = window.MemoraIO;
   const t = I.t;
   const KEY = 'memora.v1';
   const COLORS = ['#4338ca', '#e4572e', '#0f9d8a', '#d99a00', '#9b4dca', '#3a7d44', '#d63a6a', '#2f6fde'];
@@ -86,6 +88,8 @@
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
     undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
+    upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+    download: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
   };
   function icon(name, cls) {
@@ -110,6 +114,31 @@
   function when(ms) {
     const x = S.humanize(ms);
     return t('unit.' + x.unit, { n: x.n });
+  }
+
+  function download(name, content, type) {
+    const blob = new Blob([content], { type: type });
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  const safeName = function (s) { return String(s).replace(/[\\/:*?"<>|]+/g, '-').trim() || 'memora'; };
+  const isoDay = function (t) { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+  function pickFile(accept, onText) {
+    const input = h('input', { type: 'file', accept: accept, class: 'sr-only' });
+    input.addEventListener('change', function () {
+      const f = input.files && input.files[0];
+      input.remove();
+      if (!f) return;
+      if (f.size > 20 * 1024 * 1024) { toast(t('io.tooBig')); return; }
+      f.text().then(onText, function () { toast(t('io.readError')); });
+    });
+    document.body.appendChild(input);
+    input.click();
   }
 
   /* ---------------- dialogs ---------------- */
@@ -197,6 +226,68 @@
       h('div', { class: 'buttons' },
         h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
         h('button', { type: 'submit', class: 'btn primary', text: t('action.save') })));
+    });
+  }
+
+  function importDialog(deck) {
+    openDialog(function (close) {
+      const area = h('textarea', { class: 'input', id: 'importText', rows: '8', placeholder: t('io.pastePh'), style: { 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', 'font-size': '.9rem' } });
+      const info = h('p', { class: 'muted', id: 'importInfo', style: { 'font-size': '.88rem', margin: '0 0 6px' } });
+      const submit = h('button', { type: 'submit', class: 'btn primary', text: t('io.importBtn') });
+      function update() {
+        const r = IO.parseLines(area.value);
+        info.textContent = t('io.preview', { n: r.cards.length }) + (r.skipped ? ' ' + t('io.skipped', { n: r.skipped }) : '');
+        submit.disabled = !r.cards.length;
+      }
+      area.addEventListener('input', update);
+      update();
+      return h('form', {
+        method: 'dialog',
+        onsubmit: function (e) {
+          e.preventDefault();
+          const r = IO.parseLines(area.value);
+          if (!r.cards.length) return;
+          const now = Date.now();
+          r.cards.forEach(function (c, i) { db.cards.push(S.newCard({ deckId: deck.id, front: c.front, back: c.back }, now + i)); });
+          save(); close(); toast(t('io.imported', { n: r.cards.length })); render();
+        },
+      },
+      h('h2', { text: t('io.importTitle') }),
+      h('p', { text: t('io.importHelp'), style: { 'font-size': '.92rem' } }),
+      h('div', { class: 'field' }, h('label', { for: 'importText', class: 'sr-only', text: t('io.importTitle') }), area),
+      info,
+      h('div', { class: 'buttons', style: { 'justify-content': 'space-between' } },
+        h('button', { type: 'button', class: 'btn small', onclick: function () { pickFile('.txt,.tsv,.csv,text/plain', function (txt) { area.value = txt; update(); }); } }, icon('upload'), t('io.fromFile')),
+        h('span', { style: { display: 'flex', gap: '8px' } },
+          h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
+          submit)));
+    });
+  }
+
+  function backupAll() {
+    download('memora-backup-' + isoDay(Date.now()) + '.json', JSON.stringify(IO.backup(db), null, 2), 'application/json');
+    toast(t('io.backedUp'));
+  }
+
+  function restoreFromFile() {
+    pickFile('.json,application/json', function (txt) {
+      let r;
+      try { r = IO.restore(JSON.parse(txt)); } catch (e) { toast(t('io.notBackup')); return; }
+      if (!r.decks.length) { toast(t('io.notBackup')); return; }
+      openDialog(function (close) {
+        return h('form', { method: 'dialog', onsubmit: function (e) {
+          e.preventDefault();
+          db.decks = db.decks.concat(r.decks);
+          db.cards = db.cards.concat(r.cards);
+          db.log = db.log.concat(r.log);
+          save(); close(); toast(t('io.restored')); location.hash = '#/'; render();
+        } },
+        h('h2', { text: t('io.restoreTitle') }),
+        h('p', { text: t('io.restoreBody', { decks: t('io.decks', { n: r.decks.length }), cards: t('deck.cards', { n: r.cards.length }) }) }),
+        h('div', { class: 'buttons' },
+          h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
+          h('button', { type: 'submit', class: 'btn primary', text: t('io.restoreBtn') })));
+      });
     });
   }
 
@@ -310,7 +401,12 @@
     h('div', { class: 'field' }, h('label', { for: 'front', text: t('card.front') }), front),
     h('div', { class: 'field' }, h('label', { for: 'back', text: t('card.back') }), back),
     h('button', { class: 'btn primary block', type: 'submit' }, icon('plus'), t('card.add')),
-    h('p', { class: 'muted', style: { 'font-size': '.8rem', margin: '10px 0 0', 'text-align': 'center' }, text: t('card.tipShortcut') }));
+    h('p', { class: 'muted', style: { 'font-size': '.8rem', margin: '10px 0 0', 'text-align': 'center' }, text: t('card.tipShortcut') }),
+    h('div', { class: 'io-row' },
+      h('button', { type: 'button', class: 'btn small', id: 'importBtn', onclick: function () { importDialog(deck); } }, icon('upload'), t('io.import')),
+      h('button', { type: 'button', class: 'btn small', id: 'exportBtn', onclick: function () {
+        download(safeName(deck.name) + '.tsv', IO.toTSV(cardsOf(deck.id)), 'text/tab-separated-values');
+      } }, icon('download'), t('io.export'))));
 
     const list = h('ul', { class: 'card-list' });
     const search = h('input', { class: 'input', type: 'search', placeholder: t('card.search'), 'aria-label': t('card.search'), value: searchQuery,
@@ -379,6 +475,81 @@
       h('div', { style: { margin: '-12px 0 22px' } }, counts),
       h('div', { class: 'split' }, form,
         h('section', null, h('div', { class: 'search' }, icon('search'), search), list)));
+  }
+
+  /* ---------------- stats ---------------- */
+
+  function statsView() {
+    const now = Date.now();
+    if (!db.cards.length) {
+      return h('section', { class: 'view empty' },
+        h('div', { class: 'art', 'aria-hidden': 'true' }, h('div'), h('div'), h('div', { text: '%' })),
+        h('h2', { text: t('stats.emptyTitle') }),
+        h('p', { text: t('stats.emptyBody') }),
+        h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/', text: t('nav.decks') })));
+    }
+    const m = St.maturity(db.cards);
+    const ret = St.retention(db.log, now, 30);
+    const streak = St.streak(db.log, now);
+    const today = St.reviewsToday(db.log, now);
+    const fmt = I.formatNumber;
+
+    const kpis = h('div', { class: 'kpis stagger' },
+      kpi(fmt(today), t('stats.today'), 0),
+      kpi(fmt(streak), t('stats.streak', { n: streak }), 1),
+      kpi(ret.rate == null ? '–' : fmt(Math.round(ret.rate * 100)) + '%', t('stats.retention'), 2, ret.total ? t('stats.retentionNote', { n: ret.total }) : t('stats.retentionNone')),
+      kpi(fmt(m.mature), t('stats.mature'), 3, t('stats.matureNote')));
+
+    // Next 14 days
+    const fc = St.forecast(db.cards, now, 14);
+    const max = Math.max(1, Math.max.apply(null, fc.map(function (x) { return x.count; })));
+    const dayFmt = new Intl.DateTimeFormat(I.locale(), { weekday: 'narrow' });
+    const longFmt = new Intl.DateTimeFormat(I.locale(), { weekday: 'long', day: 'numeric', month: 'long' });
+    const bars = h('div', { class: 'bars', role: 'list' }, fc.map(function (x, i) {
+      return h('div', { class: 'bar' + (i === 0 ? ' today' : ''), role: 'listitem', title: longFmt.format(x.day) + ': ' + t('deck.cards', { n: x.count }), style: { '--i': i } },
+        h('span', { class: 'n', text: x.count ? fmt(x.count) : '' }),
+        h('span', { class: 'col', style: { height: Math.max(x.count ? 6 : 2, Math.round(100 * x.count / max)) + '%' } }),
+        h('span', { class: 'd', text: dayFmt.format(x.day) }));
+    }));
+
+    // Activity, last 17 weeks, one square per day, weeks as columns
+    const DAYS = 119;
+    const act = St.activity(db.log, now, DAYS);
+    const amax = Math.max(1, Math.max.apply(null, act));
+    const first = S.addDays(now, -(DAYS - 1));
+    const pad = (new Date(first).getDay() + 6) % 7; // Monday first
+    const heat = h('div', { class: 'heat', 'aria-label': t('stats.activity') });
+    for (let i = 0; i < pad; i++) append(heat, h('i', { class: 'pad' }));
+    act.forEach(function (n, i) {
+      const lvl = n === 0 ? 0 : Math.min(4, 1 + Math.floor(3.999 * n / amax));
+      append(heat, h('i', { class: 'l' + lvl, title: longFmt.format(S.addDays(first, i)) + ': ' + t('stats.reviews', { n: n }) }));
+    });
+
+    // Cards by stage
+    const total = db.cards.length;
+    const parts = [['new', m.new], ['learning', m.learning], ['young', m.young], ['mature', m.mature]];
+    const stack = h('div', { class: 'stack', role: 'img', 'aria-label': parts.map(function (p) { return t('stage.' + p[0]) + ' ' + p[1]; }).join(', ') },
+      parts.map(function (p) { return p[1] ? h('span', { class: 's-' + p[0], style: { flex: String(p[1]) } }) : null; }));
+    const legend = h('ul', { class: 'legend' }, parts.map(function (p) {
+      return h('li', null, h('i', { class: 's-' + p[0] }), t('stage.' + p[0]), h('b', { text: fmt(p[1]) }),
+        h('span', { class: 'muted', text: fmt(Math.round(100 * p[1] / total)) + '%' }));
+    }));
+
+    return h('div', { class: 'view stats' },
+      h('div', { class: 'section-head' }, h('h2', { text: t('stats.title') })),
+      kpis,
+      h('div', { class: 'stats-grid' },
+        h('section', { class: 'panel' }, h('h2', { text: t('stats.forecast') }), bars),
+        h('section', { class: 'panel' }, h('h2', { text: t('stats.stages') }), stack, legend),
+        h('section', { class: 'panel wide' }, h('h2', { text: t('stats.activity') }), h('div', { class: 'heat-wrap' }, heat),
+          h('div', { class: 'heat-key' }, h('span', { text: t('stats.less') }), [0, 1, 2, 3, 4].map(function (l) { return h('i', { class: 'l' + l }); }), h('span', { text: t('stats.more') })))));
+  }
+
+  function kpi(value, label, i, note) {
+    return h('div', { class: 'kpi', style: { '--i': i } },
+      h('div', { class: 'v', text: value }),
+      h('div', { class: 'k', text: label }),
+      note ? h('div', { class: 'note', text: note }) : null);
   }
 
   /* ---------------- study session ---------------- */
@@ -545,6 +716,7 @@
     const nav = document.getElementById('nav');
     nav.textContent = '';
     append(nav, h('a', { href: '#/', text: t('nav.decks'), 'aria-current': route === 'home' || route === 'deck' ? 'page' : null }));
+    append(nav, h('a', { href: '#/stats', text: t('nav.stats'), 'aria-current': route === 'stats' ? 'page' : null }));
 
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const btn = document.getElementById('themeBtn');
@@ -556,6 +728,9 @@
     const foot = document.getElementById('foot');
     foot.textContent = '';
     append(foot, h('span', { text: t('foot.local') }));
+    append(foot, h('span', { class: 'foot-actions' },
+      h('button', { type: 'button', class: 'linkish', id: 'backupBtn', onclick: backupAll }, icon('download'), t('io.backup')),
+      h('button', { type: 'button', class: 'linkish', id: 'restoreBtn', onclick: restoreFromFile }, icon('upload'), t('io.restore'))));
   }
 
   document.getElementById('themeBtn').addEventListener('click', function () {
@@ -572,6 +747,7 @@
     const parts = location.hash.replace(/^#\/?/, '').split('/');
     if (parts[0] === 'deck' && parts[1]) return { name: 'deck', id: decodeURIComponent(parts[1]) };
     if (parts[0] === 'study' && parts[1]) return { name: 'study', id: decodeURIComponent(parts[1]) };
+    if (parts[0] === 'stats') return { name: 'stats' };
     return { name: 'home' };
   }
 
@@ -591,6 +767,7 @@
     let view;
     if (route.name === 'deck') view = deckView(route.id);
     else if (route.name === 'study') view = studyView(route.id);
+    else if (route.name === 'stats') view = statsView();
     else view = homeView();
     append(app, view);
   }
