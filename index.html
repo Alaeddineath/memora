@@ -16,6 +16,8 @@
       var s = JSON.parse(localStorage.getItem('memora.v1') || '{}').settings || {};
       var theme = s.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       document.documentElement.dataset.theme = theme;
+      if (s.lang === 'ar') { document.documentElement.lang = 'ar'; document.documentElement.dir = 'rtl'; }
+      else if (s.lang) document.documentElement.lang = s.lang;
     } catch (e) { document.documentElement.dataset.theme = 'light'; }
   })();
 </script>
@@ -31,6 +33,7 @@
     <b>Memora</b>
   </a>
   <nav class="nav" id="nav"></nav>
+  <span class="lang" id="langBox"></span>
   <button class="icon-btn" id="themeBtn" type="button"></button>
 </header>
 

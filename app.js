@@ -28,6 +28,14 @@
 
   let db = load();
 
+  function applyLang(code) {
+    const lang = I.setLang(code);
+    document.documentElement.lang = lang;
+    document.documentElement.dir = I.dir();
+    return lang;
+  }
+  applyLang(db.settings.lang || I.detect(navigator.languages || [navigator.language]));
+
   function save() {
     // Keep the review log from growing forever: a year is plenty for stats.
     const cutoff = Date.now() - 400 * S.DAY;
@@ -168,7 +176,7 @@
     const editing = !!deck;
     const current = deck ? deck.color : COLORS[db.decks.length % COLORS.length];
     openDialog(function (close) {
-      const name = h('input', { class: 'input', type: 'text', id: 'deckName', required: true, maxlength: '80', placeholder: t('deckForm.placeholder'), value: deck ? deck.name : '' });
+      const name = h('input', { class: 'input', type: 'text', dir: 'auto', id: 'deckName', required: true, maxlength: '80', placeholder: t('deckForm.placeholder'), value: deck ? deck.name : '' });
       const limit = h('input', { class: 'input', type: 'number', id: 'deckLimit', min: '0', max: '500', value: String(limitOf(deck)) });
       const swatches = h('fieldset', { class: 'swatches' },
         h('legend', { text: t('deckForm.color') }),
@@ -208,8 +216,8 @@
 
   function cardDialog(card) {
     openDialog(function (close) {
-      const front = h('textarea', { class: 'input', id: 'editFront', required: true, maxlength: '2000' });
-      const back = h('textarea', { class: 'input', id: 'editBack', required: true, maxlength: '4000' });
+      const front = h('textarea', { class: 'input', dir: 'auto', id: 'editFront', required: true, maxlength: '2000' });
+      const back = h('textarea', { class: 'input', dir: 'auto', id: 'editBack', required: true, maxlength: '4000' });
       front.value = card.front; back.value = card.back;
       return h('form', {
         method: 'dialog',
@@ -231,7 +239,7 @@
 
   function importDialog(deck) {
     openDialog(function (close) {
-      const area = h('textarea', { class: 'input', id: 'importText', rows: '8', placeholder: t('io.pastePh'), style: { 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', 'font-size': '.9rem' } });
+      const area = h('textarea', { class: 'input', dir: 'auto', id: 'importText', rows: '8', placeholder: t('io.pastePh'), style: { 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', 'font-size': '.9rem' } });
       const info = h('p', { class: 'muted', id: 'importInfo', style: { 'font-size': '.88rem', margin: '0 0 6px' } });
       const submit = h('button', { type: 'submit', class: 'btn primary', text: t('io.importBtn') });
       function update() {
@@ -354,7 +362,7 @@
     const learned = cards.length ? Math.round(100 * cards.filter(function (x) { return x.state === 'review'; }).length / cards.length) : 0;
     return h('article', { class: 'deck', style: { '--c': deck.color, '--i': i } },
       h('div', null,
-        h('h3', null, h('a', { href: '#/deck/' + deck.id, text: deck.name })),
+        h('h3', null, h('a', { href: '#/deck/' + deck.id, text: deck.name, dir: 'auto' })),
         h('div', { class: 'meta', text: t('deck.cards', { n: cards.length }) + ' · ' + t('deck.learned', { p: I.formatNumber(learned) }) })),
       h('div', { class: 'meter', role: 'img', 'aria-label': t('deck.learned', { p: learned }) }, h('span', { style: { width: learned + '%' } })),
       h('div', { class: 'counts' }, countChips(c)),
@@ -378,8 +386,8 @@
     const now = Date.now();
     const c = deckCounts(deck, now);
 
-    const front = h('textarea', { class: 'input', id: 'front', required: true, maxlength: '2000', placeholder: t('card.frontPh') });
-    const back = h('textarea', { class: 'input', id: 'back', required: true, maxlength: '4000', placeholder: t('card.backPh') });
+    const front = h('textarea', { class: 'input', dir: 'auto', id: 'front', required: true, maxlength: '2000', placeholder: t('card.frontPh') });
+    const back = h('textarea', { class: 'input', dir: 'auto', id: 'back', required: true, maxlength: '4000', placeholder: t('card.backPh') });
     const form = h('form', {
       class: 'panel sticky',
       onsubmit: function (e) {
@@ -409,7 +417,7 @@
       } }, icon('download'), t('io.export'))));
 
     const list = h('ul', { class: 'card-list' });
-    const search = h('input', { class: 'input', type: 'search', placeholder: t('card.search'), 'aria-label': t('card.search'), value: searchQuery,
+    const search = h('input', { class: 'input', type: 'search', dir: 'auto', placeholder: t('card.search'), 'aria-label': t('card.search'), value: searchQuery,
       oninput: function () { searchQuery = search.value; renderList(); } });
 
     function renderList() {
@@ -425,8 +433,8 @@
       }
       cards.forEach(function (card) {
         append(list, h('li', { class: 'card-row' },
-          h('div', { class: 'q', text: card.front }),
-          h('div', { class: 'a', text: card.back }),
+          h('div', { class: 'q', text: card.front, dir: 'auto' }),
+          h('div', { class: 'a', text: card.back, dir: 'auto' }),
           h('div', { class: 'side' },
             stateTag(card, now2),
             h('button', { class: 'icon-btn ghost', type: 'button', title: t('action.edit'), 'aria-label': t('action.edit'), onclick: function () { cardDialog(card); } }, icon('edit')),
@@ -459,7 +467,7 @@
       h('a', { class: 'crumb', href: '#/' }, icon('back'), t('action.back')),
       h('div', { class: 'deck-head', style: { '--c': deck.color } },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
-        h('h1', { text: deck.name }),
+        h('h1', { text: deck.name, dir: 'auto' }),
         h('div', { class: 'tools' },
           h('button', { class: 'icon-btn', type: 'button', title: t('deck.rename'), 'aria-label': t('deck.rename'), onclick: function () { deckDialog(deck); } }, icon('edit')),
           h('button', { class: 'icon-btn', type: 'button', title: t('deck.delete'), 'aria-label': t('deck.delete'), onclick: function () {
@@ -671,13 +679,13 @@
     h('div', { class: 'face front' },
       h('span', { class: 'label', text: t('study.front') }),
       h('span', { class: 'deck-name' }, h('i'), deck.name),
-      h('div', { class: 'text', text: card.front })),
+      h('div', { class: 'text', text: card.front, dir: 'auto' })),
     h('div', { class: 'face back' },
       h('span', { class: 'label', text: t('study.back') }),
       h('span', { class: 'deck-name' }, h('i'), deck.name),
-      h('div', { class: 'small', text: card.front }),
+      h('div', { class: 'small', text: card.front, dir: 'auto' }),
       h('hr'),
-      h('div', { class: 'text', text: card.back })));
+      h('div', { class: 'text', text: card.back, dir: 'auto' })));
 
     const bar = h('div', { class: 'answer-bar', id: 'answerBar' },
       session.flipped ? gradeButtons() : h('button', { class: 'btn primary block', type: 'button', onclick: flip, style: { padding: '15px' } }, t('study.show')));
@@ -717,6 +725,17 @@
     nav.textContent = '';
     append(nav, h('a', { href: '#/', text: t('nav.decks'), 'aria-current': route === 'home' || route === 'deck' ? 'page' : null }));
     append(nav, h('a', { href: '#/stats', text: t('nav.stats'), 'aria-current': route === 'stats' ? 'page' : null }));
+
+    const langBox = document.getElementById('langBox');
+    langBox.textContent = '';
+    const select = h('select', { id: 'langSelect', class: 'lang-select', 'aria-label': t('lang.label'), title: t('lang.label') },
+      I.LANGS.map(function (l) { return h('option', { value: l.code, selected: l.code === I.getLang(), lang: l.code, text: l.name }); }));
+    select.addEventListener('change', function () {
+      db.settings.lang = applyLang(select.value);
+      save();
+      render();
+    });
+    append(langBox, select);
 
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const btn = document.getElementById('themeBtn');
