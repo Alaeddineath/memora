@@ -1,0 +1,607 @@
+/* Memora — the interface. Plain DOM, no framework, no network. */
+(function () {
+  'use strict';
+
+  const S = window.MemoraSRS;
+  const I = window.MemoraI18n;
+  const t = I.t;
+  const KEY = 'memora.v1';
+  const COLORS = ['#4338ca', '#e4572e', '#0f9d8a', '#d99a00', '#9b4dca', '#3a7d44', '#d63a6a', '#2f6fde'];
+
+  /* ---------------- state & storage ---------------- */
+
+  function emptyState() {
+    return { v: 1, decks: [], cards: [], log: [], settings: {} };
+  }
+
+  function load() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY));
+      if (raw && Array.isArray(raw.decks) && Array.isArray(raw.cards)) {
+        return Object.assign(emptyState(), raw, { log: Array.isArray(raw.log) ? raw.log : [], settings: raw.settings || {} });
+      }
+    } catch (e) { /* fall through to a fresh state */ }
+    return emptyState();
+  }
+
+  let db = load();
+
+  function save() {
+    // Keep the review log from growing forever: a year is plenty for stats.
+    const cutoff = Date.now() - 400 * S.DAY;
+    if (db.log.length > 5000) db.log = db.log.filter(function (e) { return e.t >= cutoff; });
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast(e.message); }
+  }
+
+  const deckById = function (id) { return db.decks.find(function (d) { return d.id === id; }); };
+  const cardsOf = function (id) { return db.cards.filter(function (c) { return c.deckId === id; }); };
+  const limitOf = function (deck) { return deck && deck.newPerDay != null ? deck.newPerDay : S.CONFIG.newPerDay; };
+
+  function deckCounts(deck, now) {
+    return S.counts(db.cards, now, { deckId: deck.id, log: db.log, newPerDay: limitOf(deck) });
+  }
+  function totalCounts(now) {
+    return db.decks.reduce(function (acc, d) {
+      const c = deckCounts(d, now);
+      acc.new += c.new; acc.learning += c.learning; acc.review += c.review;
+      return acc;
+    }, { new: 0, learning: 0, review: 0 });
+  }
+  const sum = function (c) { return c.new + c.learning + c.review; };
+
+  /* ---------------- DOM helpers ---------------- */
+
+  function h(tag, attrs) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const k in attrs) {
+        const v = attrs[k];
+        if (v == null || v === false) continue;
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k === 'html') el.innerHTML = v; // only ever our own strings, never user text
+        else if (k === 'style') { for (const p in v) el.style.setProperty(p, v[p]); }
+        else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2).toLowerCase(), v);
+        else if (v === true) el.setAttribute(k, '');
+        else el.setAttribute(k, v);
+      }
+    }
+    for (let i = 2; i < arguments.length; i++) append(el, arguments[i]);
+    return el;
+  }
+  function append(el, kid) {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) { kid.forEach(function (k) { append(el, k); }); return; }
+    el.appendChild(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+
+  const ICONS = {
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    play: '<path d="M7 5l11 7-11 7z" fill="currentColor" stroke="none"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+    undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  };
+  function icon(name, cls) {
+    const span = document.createElement('span');
+    span.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' +
+      (cls ? ' class="' + cls + '"' : '') + '>' + ICONS[name] + '</svg>';
+    return span.firstChild;
+  }
+
+  let toastTimer;
+  function toast(message, action) {
+    const el = document.getElementById('toast');
+    el.textContent = '';
+    append(el, h('span', { text: message }));
+    if (action) append(el, h('button', { type: 'button', text: action.label, onclick: function () { action.run(); hideToast(); } }));
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, action ? 5000 : 2400);
+  }
+  function hideToast() { document.getElementById('toast').classList.remove('show'); }
+
+  function when(ms) {
+    const x = S.humanize(ms);
+    return t('unit.' + x.unit, { n: x.n });
+  }
+
+  /* ---------------- dialogs ---------------- */
+
+  function openDialog(build) {
+    const dlg = document.getElementById('dialog');
+    dlg.textContent = '';
+    const form = build(function close() { dlg.close(); });
+    append(dlg, form);
+    dlg.showModal();
+    const first = form.querySelector('input[type=text], textarea, .btn.primary, .btn.danger');
+    if (first) first.focus();
+  }
+
+  function confirmDialog(opts) {
+    openDialog(function (close) {
+      return h('form', { method: 'dialog', onsubmit: function (e) { e.preventDefault(); close(); opts.onConfirm(); } },
+        h('h2', { text: opts.title }),
+        h('p', { text: opts.body }),
+        h('div', { class: 'buttons' },
+          h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
+          h('button', { type: 'submit', class: 'btn danger', text: opts.confirm || t('action.delete') })));
+    });
+  }
+
+  function deckDialog(deck) {
+    const editing = !!deck;
+    const current = deck ? deck.color : COLORS[db.decks.length % COLORS.length];
+    openDialog(function (close) {
+      const name = h('input', { class: 'input', type: 'text', id: 'deckName', required: true, maxlength: '80', placeholder: t('deckForm.placeholder'), value: deck ? deck.name : '' });
+      const limit = h('input', { class: 'input', type: 'number', id: 'deckLimit', min: '0', max: '500', value: String(limitOf(deck)) });
+      const swatches = h('fieldset', { class: 'swatches' },
+        h('legend', { text: t('deckForm.color') }),
+        COLORS.map(function (c, i) {
+          return h('label', { title: c },
+            h('input', { type: 'radio', name: 'color', value: c, checked: c === current, 'aria-label': t('deckForm.color') + ' ' + (i + 1) }),
+            h('span', { style: { '--c': c } }));
+        }));
+      return h('form', {
+        method: 'dialog',
+        onsubmit: function (e) {
+          e.preventDefault();
+          const value = name.value.trim();
+          if (!value) { name.focus(); return; }
+          const color = (e.target.querySelector('input[name=color]:checked') || {}).value || current;
+          const perDay = Math.max(0, Math.min(500, parseInt(limit.value, 10) || 0));
+          if (editing) {
+            Object.assign(deck, { name: value, color: color, newPerDay: perDay });
+            save(); close(); render();
+          } else {
+            const d = { id: S.makeId(), name: value, color: color, created: Date.now(), newPerDay: perDay };
+            db.decks.push(d);
+            save(); close(); toast(t('deck.created'));
+            location.hash = '#/deck/' + d.id;
+          }
+        },
+      },
+      h('h2', { text: t(editing ? 'deckForm.editTitle' : 'deckForm.newTitle') }),
+      h('div', { class: 'field' }, h('label', { for: 'deckName', text: t('deckForm.name') }), name),
+      swatches,
+      h('div', { class: 'field' }, h('label', { for: 'deckLimit', text: t('deckForm.limit') }), limit),
+      h('div', { class: 'buttons' },
+        h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
+        h('button', { type: 'submit', class: 'btn primary', text: t(editing ? 'action.save' : 'action.create') })));
+    });
+  }
+
+  function cardDialog(card) {
+    openDialog(function (close) {
+      const front = h('textarea', { class: 'input', id: 'editFront', required: true, maxlength: '2000' });
+      const back = h('textarea', { class: 'input', id: 'editBack', required: true, maxlength: '4000' });
+      front.value = card.front; back.value = card.back;
+      return h('form', {
+        method: 'dialog',
+        onsubmit: function (e) {
+          e.preventDefault();
+          if (!front.value.trim() || !back.value.trim()) return;
+          card.front = front.value.trim(); card.back = back.value.trim();
+          save(); close(); toast(t('card.saved')); render();
+        },
+      },
+      h('h2', { text: t('card.editTitle') }),
+      h('div', { class: 'field' }, h('label', { for: 'editFront', text: t('card.front') }), front),
+      h('div', { class: 'field' }, h('label', { for: 'editBack', text: t('card.back') }), back),
+      h('div', { class: 'buttons' },
+        h('button', { type: 'button', class: 'btn', text: t('action.cancel'), onclick: close }),
+        h('button', { type: 'submit', class: 'btn primary', text: t('action.save') })));
+    });
+  }
+
+  function addSampleDeck() {
+    const now = Date.now();
+    const deck = { id: S.makeId(now), name: t('sample.name'), color: COLORS[2], created: now, newPerDay: 20 };
+    db.decks.push(deck);
+    t('sample.cards').forEach(function (pair, i) {
+      db.cards.push(S.newCard({ deckId: deck.id, front: pair[0], back: pair[1] }, now + i));
+    });
+    save();
+    location.hash = '#/deck/' + deck.id;
+  }
+
+  /* ---------------- views ---------------- */
+
+  function homeView() {
+    const now = Date.now();
+    if (!db.decks.length) {
+      return h('section', { class: 'view empty' },
+        h('div', { class: 'art', 'aria-hidden': 'true' }, h('div'), h('div'), h('div', { text: 'Aa' })),
+        h('h2', { text: t('empty.title') }),
+        h('p', { text: t('empty.body') }),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', type: 'button', onclick: function () { deckDialog(); } }, icon('plus'), t('empty.create')),
+          h('button', { class: 'btn', type: 'button', onclick: addSampleDeck, text: t('empty.sample') })));
+    }
+
+    const total = totalCounts(now);
+    const due = sum(total);
+    const date = new Intl.DateTimeFormat(I.locale(), { weekday: 'long', day: 'numeric', month: 'long' }).format(now);
+
+    const hero = h('section', { class: 'hero' },
+      h('div', null,
+        h('p', { class: 'eyebrow', text: date }),
+        h('h1', { html: due ? t('home.due', { n: due }) : t('home.clear') }),
+        h('p', { text: t(due ? 'home.dueBody' : 'home.clearBody') }),
+        due ? h('div', { class: 'chips' }, countChips(total)) : null),
+      h('div', { class: 'cta' },
+        h('a', { class: 'btn accent', href: '#/study/all', role: 'button', 'aria-disabled': due ? null : 'true', style: due ? null : { 'pointer-events': 'none', opacity: '.45' } },
+          icon('play'), t('home.studyAll'))));
+
+    const grid = h('div', { class: 'deck-grid stagger' },
+      db.decks.map(function (d, i) { return deckTile(d, now, i); }),
+      h('button', { class: 'deck add', type: 'button', style: { '--i': db.decks.length }, onclick: function () { deckDialog(); } },
+        icon('plus'), h('strong', { text: t('home.newDeck') })));
+
+    return h('div', { class: 'view' }, hero,
+      h('div', { class: 'section-head' }, h('h2', { text: t('home.yourDecks') })),
+      grid);
+  }
+
+  function countChips(c) {
+    return [
+      h('span', { class: 'chip new', title: t('count.new') }, h('i'), t('count.new') + ' ' + I.formatNumber(c.new)),
+      h('span', { class: 'chip learn', title: t('count.learning') }, h('i'), t('count.learning') + ' ' + I.formatNumber(c.learning)),
+      h('span', { class: 'chip due', title: t('count.due') }, h('i'), t('count.due') + ' ' + I.formatNumber(c.review)),
+    ];
+  }
+
+  function deckTile(deck, now, i) {
+    const cards = cardsOf(deck.id);
+    const c = deckCounts(deck, now);
+    const learned = cards.length ? Math.round(100 * cards.filter(function (x) { return x.state === 'review'; }).length / cards.length) : 0;
+    return h('article', { class: 'deck', style: { '--c': deck.color, '--i': i } },
+      h('div', null,
+        h('h3', null, h('a', { href: '#/deck/' + deck.id, text: deck.name })),
+        h('div', { class: 'meta', text: t('deck.cards', { n: cards.length }) + ' · ' + t('deck.learned', { p: I.formatNumber(learned) }) })),
+      h('div', { class: 'meter', role: 'img', 'aria-label': t('deck.learned', { p: learned }) }, h('span', { style: { width: learned + '%' } })),
+      h('div', { class: 'counts' }, countChips(c)),
+      h('div', { class: 'actions' },
+        h('a', { class: 'btn primary small', href: '#/study/' + deck.id, 'aria-disabled': sum(c) ? null : 'true', style: sum(c) ? null : { 'pointer-events': 'none', opacity: '.45' } }, icon('play'), t('deck.study')),
+        h('a', { class: 'btn small', href: '#/deck/' + deck.id, text: t('deck.open') })));
+  }
+
+  function stateTag(card, now) {
+    if (card.state === 'new') return h('span', { class: 'tag new', text: t('state.new') });
+    if (S.isLearning(card)) return h('span', { class: 'tag learn', text: t('state.learning') });
+    const ms = Math.max(0, S.daysBetween(now, card.due)) * S.DAY;
+    return h('span', { class: 'tag review', text: ms ? t('state.review', { when: when(ms) }) : t('state.dueNow') });
+  }
+
+  let searchQuery = '';
+
+  function deckView(id) {
+    const deck = deckById(id);
+    if (!deck) { location.hash = '#/'; return h('div'); }
+    const now = Date.now();
+    const c = deckCounts(deck, now);
+
+    const front = h('textarea', { class: 'input', id: 'front', required: true, maxlength: '2000', placeholder: t('card.frontPh') });
+    const back = h('textarea', { class: 'input', id: 'back', required: true, maxlength: '4000', placeholder: t('card.backPh') });
+    const form = h('form', {
+      class: 'panel sticky',
+      onsubmit: function (e) {
+        e.preventDefault();
+        if (!front.value.trim() || !back.value.trim()) return;
+        db.cards.push(S.newCard({ deckId: deck.id, front: front.value, back: back.value }, Date.now()));
+        save();
+        front.value = ''; back.value = '';
+        toast(t('card.added'));
+        renderList();
+        refreshHead();
+        front.focus();
+      },
+      onkeydown: function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+      },
+    },
+    h('h2', { text: t('card.addTitle') }),
+    h('div', { class: 'field' }, h('label', { for: 'front', text: t('card.front') }), front),
+    h('div', { class: 'field' }, h('label', { for: 'back', text: t('card.back') }), back),
+    h('button', { class: 'btn primary block', type: 'submit' }, icon('plus'), t('card.add')),
+    h('p', { class: 'muted', style: { 'font-size': '.8rem', margin: '10px 0 0', 'text-align': 'center' }, text: t('card.tipShortcut') }));
+
+    const list = h('ul', { class: 'card-list' });
+    const search = h('input', { class: 'input', type: 'search', placeholder: t('card.search'), 'aria-label': t('card.search'), value: searchQuery,
+      oninput: function () { searchQuery = search.value; renderList(); } });
+
+    function renderList() {
+      const q = searchQuery.trim().toLowerCase();
+      const now2 = Date.now();
+      const cards = cardsOf(deck.id)
+        .filter(function (x) { return !q || x.front.toLowerCase().indexOf(q) !== -1 || x.back.toLowerCase().indexOf(q) !== -1; })
+        .sort(function (a, b) { return b.created - a.created; });
+      list.textContent = '';
+      if (!cards.length) {
+        append(list, h('li', { class: 'list-empty', text: q ? t('card.noMatch', { q: searchQuery.trim() }) : t('card.none') }));
+        return;
+      }
+      cards.forEach(function (card) {
+        append(list, h('li', { class: 'card-row' },
+          h('div', { class: 'q', text: card.front }),
+          h('div', { class: 'a', text: card.back }),
+          h('div', { class: 'side' },
+            stateTag(card, now2),
+            h('button', { class: 'icon-btn ghost', type: 'button', title: t('action.edit'), 'aria-label': t('action.edit'), onclick: function () { cardDialog(card); } }, icon('edit')),
+            h('button', { class: 'icon-btn ghost', type: 'button', title: t('action.delete'), 'aria-label': t('action.delete'), onclick: function () {
+              confirmDialog({ title: t('card.deleteTitle'), body: t('card.deleteBody'), onConfirm: function () {
+                db.cards = db.cards.filter(function (x) { return x.id !== card.id; });
+                db.log = db.log.filter(function (e) { return e.c !== card.id; });
+                save(); toast(t('card.deleted')); renderList(); refreshHead();
+              } });
+            } }, icon('trash')))));
+      });
+    }
+
+    const counts = h('div', { class: 'counts', style: { display: 'flex', gap: '6px', 'flex-wrap': 'wrap' } });
+    const studyBtn = h('a', { class: 'btn accent', href: '#/study/' + deck.id }, icon('play'), t('deck.study'));
+    function refreshHead() {
+      const cc = deckCounts(deck, Date.now());
+      counts.textContent = '';
+      append(counts, countChips(cc));
+      const any = sum(cc) > 0;
+      studyBtn.style.pointerEvents = any ? '' : 'none';
+      studyBtn.style.opacity = any ? '' : '.45';
+      studyBtn.setAttribute('aria-disabled', any ? 'false' : 'true');
+    }
+
+    renderList();
+    refreshHead();
+
+    return h('div', { class: 'view' },
+      h('a', { class: 'crumb', href: '#/' }, icon('back'), t('action.back')),
+      h('div', { class: 'deck-head', style: { '--c': deck.color } },
+        h('span', { class: 'dot', 'aria-hidden': 'true' }),
+        h('h1', { text: deck.name }),
+        h('div', { class: 'tools' },
+          h('button', { class: 'icon-btn', type: 'button', title: t('deck.rename'), 'aria-label': t('deck.rename'), onclick: function () { deckDialog(deck); } }, icon('edit')),
+          h('button', { class: 'icon-btn', type: 'button', title: t('deck.delete'), 'aria-label': t('deck.delete'), onclick: function () {
+            const n = cardsOf(deck.id).length;
+            confirmDialog({ title: t('deck.deleteTitle'), body: t('deck.deleteBody', { name: deck.name, n: n }), onConfirm: function () {
+              db.decks = db.decks.filter(function (d) { return d.id !== deck.id; });
+              db.cards = db.cards.filter(function (x) { return x.deckId !== deck.id; });
+              db.log = db.log.filter(function (e) { return e.d !== deck.id; });
+              save(); toast(t('deck.deleted')); location.hash = '#/';
+            } });
+          } }, icon('trash')),
+          studyBtn)),
+      h('div', { style: { margin: '-12px 0 22px' } }, counts),
+      h('div', { class: 'split' }, form,
+        h('section', null, h('div', { class: 'search' }, icon('search'), search), list)));
+  }
+
+  /* ---------------- study session ---------------- */
+
+  let session = null;
+
+  function startSession(scope) {
+    session = { scope: scope, reviewed: 0, card: null, flipped: false, history: [] };
+  }
+
+  function sessionOpts() {
+    if (session.scope === 'all') return null;
+    const deck = deckById(session.scope);
+    return { deckId: session.scope, log: db.log, newPerDay: limitOf(deck) };
+  }
+
+  // Across all decks, respect each deck's own new-card limit.
+  function pickNext(now) {
+    const opts = sessionOpts();
+    if (opts) return S.nextCard(db.cards, now, opts);
+    let best = null, rank = Infinity;
+    db.decks.forEach(function (d) {
+      const c = S.nextCard(db.cards, now, { deckId: d.id, log: db.log, newPerDay: limitOf(d) });
+      if (!c) return;
+      const r = S.isLearning(c) && c.due <= now ? 0 : c.state === 'review' ? 1 : c.state === 'new' ? 2 : 3;
+      const key = r * 1e15 + (c.state === 'new' ? c.created : c.due);
+      if (key < rank) { rank = key; best = c; }
+    });
+    return best;
+  }
+
+  function remaining(now) {
+    if (session.scope === 'all') return sum(totalCounts(now));
+    return sum(deckCounts(deckById(session.scope), now));
+  }
+
+  function answer(grade) {
+    if (!session || !session.card || !session.flipped) return;
+    const now = Date.now();
+    const before = session.card;
+    const after = S.schedule(before, grade, now);
+    const idx = db.cards.findIndex(function (x) { return x.id === before.id; });
+    if (idx === -1) return;
+    db.cards[idx] = after;
+    db.log.push({ c: before.id, d: before.deckId, t: now, g: grade, s: before.state });
+    session.history.push({ card: before, logLength: db.log.length - 1 });
+    session.reviewed++;
+    save();
+    session.card = null;
+    session.flipped = false;
+    render();
+  }
+
+  function undo() {
+    if (!session || !session.history.length) return;
+    const last = session.history.pop();
+    const idx = db.cards.findIndex(function (x) { return x.id === last.card.id; });
+    if (idx !== -1) db.cards[idx] = last.card;
+    db.log.length = last.logLength;
+    session.reviewed = Math.max(0, session.reviewed - 1);
+    session.card = last.card;
+    session.flipped = false;
+    save();
+    render();
+    toast(t('study.undone'));
+  }
+
+  function flip() {
+    if (!session || !session.card || session.flipped) return;
+    session.flipped = true;
+    const card = document.querySelector('.flashcard');
+    if (card) card.classList.add('flipped');
+    const bar = document.getElementById('answerBar');
+    if (bar) { bar.textContent = ''; append(bar, gradeButtons()); }
+  }
+
+  function gradeButtons() {
+    const times = S.preview(session.card, Date.now());
+    const names = ['again', 'hard', 'good', 'easy'];
+    return [
+      h('div', { class: 'grades', role: 'group', 'aria-label': t('study.show') },
+        names.map(function (n, i) {
+          return h('button', { class: 'grade ' + n, type: 'button', style: { '--i': i }, 'data-grade': String(i), onclick: function () { answer(i); } },
+            h('kbd', { text: String(i + 1) }), t('study.' + n), h('small', { text: when(times[i]) }));
+        })),
+    ];
+  }
+
+  function studyView(scope) {
+    if (scope !== 'all' && !deckById(scope)) { location.hash = '#/'; return h('div'); }
+    if (!session || session.scope !== scope) startSession(scope);
+    const now = Date.now();
+    if (!session.card) session.card = pickNext(now);
+
+    const exit = h('a', { class: 'icon-btn', href: scope === 'all' ? '#/' : '#/deck/' + scope, title: t('study.end'), 'aria-label': t('study.end') }, icon('x'));
+
+    if (!session.card) {
+      const reviewed = session.reviewed;
+      const back = scope === 'all' ? '#/' : '#/deck/' + scope;
+      return h('div', { class: 'view study' },
+        h('div', { class: 'done' },
+          h('div', { html: '<svg viewBox="0 0 100 100" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="45"/><path d="M30 52l14 14 26-30"/></svg>' }),
+          h('h1', { text: t(reviewed ? 'study.doneTitle' : 'study.nothingTitle') }),
+          h('p', { text: reviewed ? t('study.doneBody', { n: reviewed }) : t('study.nothingBody') }),
+          h('a', { class: 'btn primary', href: back, onclick: function () { session = null; } }, t('study.home'))));
+    }
+
+    const left = remaining(now);
+    const pct = session.reviewed + left ? Math.round(100 * session.reviewed / (session.reviewed + left)) : 0;
+    const card = session.card;
+    const deck = deckById(card.deckId) || { name: '', color: 'var(--accent)' };
+
+    const flashcard = h('div', {
+      class: 'flashcard' + (session.flipped ? ' flipped' : ''), tabindex: '0', role: 'button',
+      'aria-label': session.flipped ? card.back : t('study.show'),
+      style: { '--c': deck.color },
+      onclick: flip,
+    },
+    h('div', { class: 'face front' },
+      h('span', { class: 'label', text: t('study.front') }),
+      h('span', { class: 'deck-name' }, h('i'), deck.name),
+      h('div', { class: 'text', text: card.front })),
+    h('div', { class: 'face back' },
+      h('span', { class: 'label', text: t('study.back') }),
+      h('span', { class: 'deck-name' }, h('i'), deck.name),
+      h('div', { class: 'small', text: card.front }),
+      h('hr'),
+      h('div', { class: 'text', text: card.back })));
+
+    const bar = h('div', { class: 'answer-bar', id: 'answerBar' },
+      session.flipped ? gradeButtons() : h('button', { class: 'btn primary block', type: 'button', onclick: flip, style: { padding: '15px' } }, t('study.show')));
+
+    return h('div', { class: 'view study' },
+      h('div', { class: 'study-top' },
+        exit,
+        h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('span', { style: { width: pct + '%' } })),
+        h('button', { class: 'icon-btn', type: 'button', title: t('action.undo'), 'aria-label': t('action.undo'), disabled: !session.history.length, onclick: undo }, icon('undo'))),
+      h('div', { class: 'study-meta' },
+        h('strong', { text: t('study.left', { n: left }) }),
+        h('div', { class: 'chips', style: { display: 'flex', gap: '6px' } }, countChips(scope === 'all' ? totalCounts(now) : deckCounts(deckById(scope), now)))),
+      h('div', { class: 'scene' }, flashcard),
+      bar,
+      h('p', { class: 'hint', html: t('study.hint') }));
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (!session || !/^#\/study\//.test(location.hash)) return;
+    if (document.getElementById('dialog').open) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (!session.flipped) { e.preventDefault(); flip(); }
+      else if (e.key === ' ') { e.preventDefault(); answer(S.GOOD); }
+    } else if (/^[1-4]$/.test(e.key)) {
+      if (session.flipped) { e.preventDefault(); answer(Number(e.key) - 1); }
+    } else if (e.key === 'u' || e.key === 'U') {
+      e.preventDefault(); undo();
+    }
+  });
+
+  /* ---------------- chrome: nav, theme, footer ---------------- */
+
+  function renderChrome(route) {
+    const nav = document.getElementById('nav');
+    nav.textContent = '';
+    append(nav, h('a', { href: '#/', text: t('nav.decks'), 'aria-current': route === 'home' || route === 'deck' ? 'page' : null }));
+
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    const btn = document.getElementById('themeBtn');
+    btn.textContent = '';
+    append(btn, icon(theme === 'dark' ? 'sun' : 'moon'));
+    btn.title = t(theme === 'dark' ? 'theme.light' : 'theme.dark');
+    btn.setAttribute('aria-label', btn.title);
+
+    const foot = document.getElementById('foot');
+    foot.textContent = '';
+    append(foot, h('span', { text: t('foot.local') }));
+  }
+
+  document.getElementById('themeBtn').addEventListener('click', function () {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    db.settings.theme = next;
+    save();
+    renderChrome(currentRoute().name);
+  });
+
+  /* ---------------- router ---------------- */
+
+  function currentRoute() {
+    const parts = location.hash.replace(/^#\/?/, '').split('/');
+    if (parts[0] === 'deck' && parts[1]) return { name: 'deck', id: decodeURIComponent(parts[1]) };
+    if (parts[0] === 'study' && parts[1]) return { name: 'study', id: decodeURIComponent(parts[1]) };
+    return { name: 'home' };
+  }
+
+  let lastRoute = '';
+  function render() {
+    const route = currentRoute();
+    const key = route.name + ':' + (route.id || '');
+    if (key !== lastRoute) {
+      if (route.name !== 'study') session = null;
+      if (route.name !== 'deck') searchQuery = '';
+      lastRoute = key;
+      window.scrollTo(0, 0);
+    }
+    renderChrome(route.name);
+    const app = document.getElementById('app');
+    app.textContent = '';
+    let view;
+    if (route.name === 'deck') view = deckView(route.id);
+    else if (route.name === 'study') view = studyView(route.id);
+    else view = homeView();
+    append(app, view);
+  }
+
+  window.addEventListener('hashchange', render);
+  // Keep counts honest when the tab comes back after a while (learning cards come due).
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && !document.getElementById('dialog').open) {
+      if (!session || !session.card) render();
+    }
+  });
+
+  render();
+})();

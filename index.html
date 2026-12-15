@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Memora: spaced-repetition flashcards that live in your browser. No account, works offline.">
+<meta name="theme-color" content="#f4efe6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#13110e" media="(prefers-color-scheme: dark)">
+<title>Memora</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='19' height='22' rx='4' fill='%23e4572e' transform='rotate(-10 12 18)'/%3E%3Crect x='10' y='3' width='19' height='22' rx='4' fill='%234338ca'/%3E%3Cpath d='M15 14l3 3 6-7' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script>
+  // Apply the saved theme before first paint, so dark mode never flashes white.
+  (function () {
+    try {
+      var s = JSON.parse(localStorage.getItem('memora.v1') || '{}').settings || {};
+      var theme = s.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.theme = theme;
+    } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  })();
+</script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" aria-label="Memora">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="3" y="7" width="19" height="22" rx="4" fill="#e4572e" transform="rotate(-10 12 18)"/>
+      <rect x="10" y="3" width="19" height="22" rx="4" fill="#4338ca"/>
+      <path d="M15 14l3 3 6-7" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <b>Memora</b>
+  </a>
+  <nav class="nav" id="nav"></nav>
+  <button class="icon-btn" id="themeBtn" type="button"></button>
+</header>
+
+<main id="app" aria-live="polite"></main>
+
+<footer class="foot" id="foot"></footer>
+
+<dialog id="dialog"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="srs.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
